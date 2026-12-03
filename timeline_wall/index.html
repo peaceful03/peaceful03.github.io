@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timeline Wall Viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quiet gallery, the wall is the exhibit
+   IDEA: a museum plinth under a spotlight, with brass pins marking stories
+   PICTURE: the 3D wall itself, full screen
+   COLOUR and TYPE: warm stone ground, the wall's own gold (#c39a3a) as accent; Cormorant for titles, Inter for UI
+   LAYOUT: canvas fills the screen, slim title top left, hint bottom, story panel slides in from the right */
+:root{color-scheme:light dark;--bg:light-dark(#efebe4,#1b1a18);--bg2:light-dark(#d9d3c8,#0f0e0d);--ink:light-dark(#211e1a,#f1ece3);--mute:light-dark(#6d665c,#a9a194);--gold:#c39a3a;--panel:light-dark(#fbf9f5,#26241f);--line:light-dark(#d8d1c4,#3a3630)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(120% 90% at 50% 35%,var(--bg) 0%,var(--bg2) 100%);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{position:fixed;top:0;left:0;right:0;padding:18px max(3vw,16px);display:flex;justify-content:space-between;align-items:flex-start;gap:12px;pointer-events:none;z-index:3}
+header h1{margin:0;font:600 clamp(24px,3vw,34px)/1.05 "Cormorant Garamond",Georgia,serif}
+header p{margin:4px 0 0;color:var(--mute);font-size:14px}
+.home{pointer-events:auto;display:inline-block;margin-bottom:6px;color:var(--mute);font-size:13px;text-decoration:none}.home:hover{color:var(--ink)}
+.ctrls{display:flex;gap:8px;pointer-events:auto;flex-wrap:wrap;justify-content:flex-end}
+.btn{min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 85%,transparent);backdrop-filter:blur(6px);cursor:pointer;font-size:14px;font-weight:500}
+.btn:hover{border-color:var(--gold)}
+.btn[hidden]{display:none}
+</style>
+<header>
+  <div><a class="home" href="../">← All projects</a><h1>Timeline wall</h1><p>Test viewer. Drag to spin, scroll or pinch to zoom, tap a gold pin.</p></div>
+  <div class="ctrls">
+    <button class="btn" id="back" hidden>Back to overview</button>
+    <button class="btn" id="spin" aria-pressed="true">Pause rotation</button>
+  </div>
+</header>
+
+<style>
+#stage{position:fixed;inset:0;touch-action:none}
+#stage canvas{display:block;width:100%;height:100%;cursor:grab}
+#stage canvas:active{cursor:grabbing}
+#load{position:fixed;inset:0;display:grid;place-items:center;z-index:2;pointer-events:none;transition:opacity .5s}
+#load div{width:min(260px,60vw);text-align:center;color:var(--mute);font-size:14px}
+#load i{display:block;height:3px;margin-top:10px;background:var(--line);border-radius:2px;overflow:hidden}
+#load b{display:block;height:100%;width:0;background:var(--gold);transition:width .2s}
+</style>
+<div id="stage"></div>
+<div id="load"><div><span id="ltxt">Loading model…</span><i><b id="lbar"></b></i></div></div>
+
+<style>
+#pins{position:fixed;inset:0;pointer-events:none;z-index:1}
+.pin{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px 0 0 -22px;border:0;background:none;padding:0;cursor:pointer;pointer-events:auto;transition:opacity .25s}
+.pin::before{content:"";position:absolute;inset:12px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px rgba(255,255,255,.9),0 2px 8px rgba(0,0,0,.35)}
+.pin::after{content:"";position:absolute;inset:6px;border-radius:50%;border:2px solid var(--gold);animation:ring 2.2s ease-out infinite}
+.pin span{position:absolute;left:40px;top:50%;transform:translateY(-50%);white-space:nowrap;background:var(--panel);color:var(--ink);font-size:13px;font-weight:500;padding:4px 10px;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.18);opacity:0;transition:opacity .2s;pointer-events:none}
+.pin:hover span,.pin:focus-visible span{opacity:1}
+.pin.off{opacity:0;pointer-events:none}
+@keyframes ring{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.5);opacity:0}}
+</style>
+<div id="pins"></div>
+
+<style>
+#card{position:fixed;z-index:4;top:50%;right:max(3vw,16px);transform:translate(calc(100% + 40px),-50%);width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 120px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.28);transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+#card.open{transform:translate(0,-50%)}
+#card figure{margin:0;padding:14px 14px 0}
+#card img{display:block;width:100%;height:auto;border-radius:8px;cursor:zoom-in;background:#fff}
+#card .meta{padding:12px 18px 18px}
+#card h2{margin:0 0 4px;font:600 26px/1.1 "Cormorant Garamond",Georgia,serif}
+#card p{margin:0 0 14px;color:var(--mute);font-size:14px}
+#card .row{display:flex;gap:8px;flex-wrap:wrap}
+#x{position:absolute;top:20px;right:20px;width:40px;height:40px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:22px;line-height:1;cursor:pointer}
+#lb{position:fixed;inset:0;z-index:5;background:rgba(10,9,8,.88);display:none;place-items:center;padding:24px;cursor:zoom-out}
+#lb.open{display:grid}
+#lb img{max-width:100%;max-height:100%;border-radius:6px;box-shadow:0 20px 80px rgba(0,0,0,.6)}
+@media(max-width:900px){#card{top:auto;bottom:12px;right:8px;left:8px;margin:auto;width:auto;max-width:520px;max-height:46vh;transform:translateY(calc(100% + 40px))}#card.open{transform:none}#card figure{display:none}}
+@media(max-width:600px){header p{display:none}}
+</style>
+<aside id="card" aria-live="polite" aria-hidden="true">
+  <button id="x" aria-label="Close">×</button>
+  <figure><img id="cimg" alt=""></figure>
+  <div class="meta">
+    <h2 id="ctitle"></h2>
+    <p id="cdesc"></p>
+    <div class="row">
+      <button class="btn" id="big">View full size</button>
+      <button class="btn" id="hide">Hide panel, stay zoomed</button>
+    </div>
+  </div>
+</aside>
+<div id="lb" role="dialog" aria-label="Annotation full size"><img id="lbimg" alt=""></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+{
+// Annotation positions: mesh-local coordinates of each panel's centre, found by matching the
+// annotation images against the wall texture (exact pixel match), then mapping texture UV to the face.
+const ANN=[
+  {id:'ann1',title:'1907',desc:'First official Best in Show awarded at Westminster.',img:'ann1.jpg',p:[0.29631,-0.56632,0.38265],n:[0.97887,0,0.20449],size:0.513},
+  {id:'ann2',title:'1979',desc:'The Sugar Hill Gang releases "Rapper\'s Delight", bringing hip-hop to the world.',img:'ann2.jpg',p:[0.06226,-0.35582,-1.70490],n:[-0.97887,0,-0.20449],size:0.542}
+];
+const $=id=>document.getElementById(id);
+const stage=$('stage');
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.NoToneMapping;
+stage.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(35,1,0.05,200);
+scene.add(new THREE.HemisphereLight(0xffffff,0xd8d0c0,1.9));
+const key=new THREE.DirectionalLight(0xffffff,1.1);key.position.set(4,6,5);scene.add(key);
+const fill=new THREE.DirectionalLight(0xffffff,0.9);fill.position.set(-5,3,-4);scene.add(fill);
+
+// soft contact shadow under the wall
+const sc=document.createElement('canvas');sc.width=sc.height=256;
+{const g=sc.getContext('2d'),r=g.createRadialGradient(128,128,0,128,128,128);r.addColorStop(0,'rgba(0,0,0,.45)');r.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=r;g.fillRect(0,0,256,256);}
+const shadow=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(sc),transparent:true,depthWrite:false}));
+shadow.rotation.x=-Math.PI/2;scene.add(shadow);
+
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;controls.dampingFactor=0.08;
+controls.autoRotate=true;controls.autoRotateSpeed=0.9; // ~67 s per turn
+controls.enablePan=false;
+controls.minPolarAngle=THREE.MathUtils.degToRad(55);
+controls.maxPolarAngle=THREE.MathUtils.degToRad(92);
+controls.rotateSpeed=0.7;
+
+const ELEV=THREE.MathUtils.degToRad(7); // camera sits a touch above level
+let home={target:new THREE.Vector3(),pos:new THREE.Vector3()};
+let wall=null,pins=[],focus=null,userSpin=true,idleTimer=0;
+
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+
+const mgr=new THREE.LoadingManager();
+mgr.onProgress=(u,l,t)=>{$('lbar').style.width=(l/t*100).toFixed(0)+'%';$('ltxt').textContent='Loading model… '+l+' of '+t+' parts';};
+const loader=new GLTFLoader(mgr);
+loader.load('wall.gltf.json',gltf=>{
+  const root=gltf.scene;
+  root.traverse(o=>{if(o.isMesh){const m=o.material;if(m.map){m.map.anisotropy=renderer.capabilities.getMaxAnisotropy();}}});
+  const box=new THREE.Box3().setFromObject(root),c=box.getCenter(new THREE.Vector3()),s=box.getSize(new THREE.Vector3());
+  root.position.sub(c); scene.add(root); root.updateMatrixWorld(true);
+  wall=root.getObjectByName('Wall')||root.children[0];
+  shadow.position.y=-s.y/2+0.005; shadow.scale.set(Math.max(s.x,s.z)*1.25,Math.max(s.x,s.z)*1.25,1);
+  const span=Math.max(s.x,s.z),hv=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),hh=hv*camera.aspect;
+  const d=Math.max(span*0.56/hh,s.y*0.68/hv)+0.6;
+  controls.minDistance=0.6;controls.maxDistance=d*2;
+  home.target.set(0,0,0);
+  // start facing the front face (annotation 1 side)
+  const fn=new THREE.Vector3(...ANN[0].n).transformDirection(wall.matrixWorld);fn.y=0;fn.normalize();
+  home.pos.copy(fn).multiplyScalar(d*Math.cos(ELEV)).setY(d*Math.sin(ELEV));
+  camera.position.copy(home.pos);controls.target.copy(home.target);controls.update();
+  ANN.forEach(a=>{
+    a.world=wall.localToWorld(new THREE.Vector3(...a.p));
+    a.wn=new THREE.Vector3(...a.n).transformDirection(wall.matrixWorld);
+    const b=document.createElement('button');b.className='pin';b.setAttribute('aria-label','Open '+a.title);
+    const sp=document.createElement('span');sp.textContent=a.title;b.appendChild(sp);
+    b.addEventListener('click',()=>openAnn(a));$('pins').appendChild(b);a.el=b;pins.push(a);
+  });
+  $('load').style.opacity=0;setTimeout(()=>$('load').remove(),600);
+},undefined,
+err=>{$('ltxt').textContent='Could not load the model.';console.error(err);});
+
+// camera tween
+let tw=null;
+function flyTo(pos,target,ms=1100){tw={p0:camera.position.clone(),t0:controls.target.clone(),p1:pos.clone(),t1:target.clone(),s:performance.now(),ms};}
+const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+
+function openAnn(a){
+  focus=a;controls.autoRotate=false;
+  const fovH=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect);
+  const need=a.size*1.35;
+  const dv=need/2/Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),dh=need/2/Math.tan(fovH/2);
+  const dd=Math.max(dv,dh)*(innerWidth>900?1.15:1.45);
+  const pos=a.world.clone().addScaledVector(a.wn,dd).add(new THREE.Vector3(0,dd*Math.sin(ELEV)*.5,0));
+  // on wide screens shift the view so the panel doesn't cover the annotation
+  const tgt=a.world.clone();
+  if(innerWidth>900){const right=new THREE.Vector3().crossVectors(a.wn,new THREE.Vector3(0,1,0)).normalize();tgt.addScaledVector(right,-dd*0.32);pos.addScaledVector(right,-dd*0.32);}
+  else{tgt.y-=dd*0.17;pos.y-=dd*0.17;}
+  flyTo(pos,tgt);
+  $('cimg').src=a.img;$('cimg').alt=a.desc;$('ctitle').textContent=a.title;$('cdesc').textContent=a.desc;
+  $('card').classList.add('open');$('card').setAttribute('aria-hidden','false');$('back').hidden=false;
+}
+function closeCard(){$('card').classList.remove('open');$('card').setAttribute('aria-hidden','true');}
+function goHome(){
+  closeCard();focus=null;$('back').hidden=true;
+  // return to overview at the current bearing so it feels continuous
+  const dir=camera.position.clone().sub(controls.target);dir.y=0;dir.normalize();
+  const d=home.pos.length();
+  flyTo(dir.multiplyScalar(d*Math.cos(ELEV)).setY(d*Math.sin(ELEV)),home.target);
+  controls.autoRotate=userSpin;
+}
+$('x').onclick=goHome;$('back').onclick=goHome;
+$('hide').onclick=closeCard;
+$('big').onclick=()=>{$('lbimg').src=focus.img;$('lbimg').alt=focus.desc;$('lb').classList.add('open');};
+$('lb').onclick=()=>$('lb').classList.remove('open');
+addEventListener('keydown',e=>{if(e.key==='Escape'){if($('lb').classList.contains('open'))$('lb').classList.remove('open');else if(focus)goHome();}});
+$('spin').onclick=()=>{userSpin=!userSpin;$('spin').textContent=userSpin?'Pause rotation':'Resume rotation';$('spin').setAttribute('aria-pressed',userSpin);if(!focus)controls.autoRotate=userSpin;};
+
+// pause auto-spin while dragging, resume a few seconds after
+controls.addEventListener('start',()=>{tw=null;controls.autoRotate=false;clearTimeout(idleTimer);});
+controls.addEventListener('end',()=>{clearTimeout(idleTimer);idleTimer=setTimeout(()=>{if(!focus&&userSpin)controls.autoRotate=true;},3500);});
+
+const v=new THREE.Vector3(),toCam=new THREE.Vector3();
+renderer.setAnimationLoop(()=>{
+  if(tw){const t=Math.min(1,(performance.now()-tw.s)/tw.ms),k=ease(t);camera.position.lerpVectors(tw.p0,tw.p1,k);controls.target.lerpVectors(tw.t0,tw.t1,k);if(t>=1)tw=null;}
+  controls.update();
+  renderer.render(scene,camera);
+  const w=innerWidth,h=innerHeight;
+  for(const a of pins){
+    toCam.copy(camera.position).sub(a.world).normalize();
+    const facing=toCam.dot(a.wn)>0.15;
+    v.copy(a.world).project(camera);
+    const on=facing&&v.z<1&&Math.abs(v.x)<1.05&&Math.abs(v.y)<1.05&&focus!==a;
+    a.el.classList.toggle('off',!on);
+    a.el.style.transform=`translate(${(v.x*.5+.5)*w}px,${(-v.y*.5+.5)*h}px)`;
+  }
+});
+}
+</script>
+</body>
+</html>
